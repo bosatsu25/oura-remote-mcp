@@ -1,7 +1,8 @@
 /**
  * Unprotected HTTP routes (served as workers-oauth-provider's `defaultHandler`):
  *
- *   GET  /authorize        MCP client (Claude) starts authorization -> redirect to GitHub
+ *   GET  /authorize        MCP client (Claude) starts authorization -> consent page
+ *   POST /authorize        Owner approves (-> GitHub login) or denies (-> back to the client)
  *   GET  /callback         GitHub returns -> allow-list check -> complete MCP grant or Oura link
  *   GET  /oura/connect     Owner links the Oura account (GitHub login first, then Oura OAuth+PKCE)
  *   GET  /oura/callback    Oura returns -> exchange code -> store encrypted tokens
@@ -13,7 +14,7 @@
  */
 
 import { AuthorizationError } from "@cloudflare/workers-oauth-provider";
-import type { AuthRequest } from "@cloudflare/workers-oauth-provider";
+import type { AuthRequest, ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import { MCP_SCOPE_READ, OURA } from "../config";
 import { createPkcePair, randomToken } from "../core/crypto";
 import { log, safeErrorMessage } from "../core/redact";
@@ -35,8 +36,49 @@ function text(status: number, body: string): Response {
   return new Response(body, { status, headers: SECURITY_HEADERS });
 }
 
-function redirect(location: string): Response {
-  return new Response(null, { status: 302, headers: { location, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+function redirect(location: string, extra?: Headers): Response {
+  const headers = new Headers({ "cache-control": "no-store", "referrer-policy": "no-referrer" });
+  // Set-Cookie headers from the provider (binding cookies) must be appended, not merged.
+  extra?.forEach((value, name) => {
+    if (name.toLowerCase() !== "location") headers.append(name, value);
+  });
+  headers.set("location", location);
+  return new Response(null, { status: 302, headers });
+}
+
+const escapeHtml = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/**
+ * The consent page the MCP security best practices require before any redirect to GitHub.
+ * Every client-supplied string is escaped. The provider's `headers` carry the cookie that binds
+ * `handle` to this browser, so a form posted from another site (no cookie, SameSite=Lax) fails.
+ */
+function consentPage(d: ConsentDescription, handle: string, providerHeaders: Headers): Response {
+  const loopback = d.redirectIsLoopback
+    ? "<p><strong>Warning:</strong> the token goes to a program on this computer. Any local program could be listening.</p>"
+    : "";
+  const body = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Allow access to your Oura data?</title></head>
+<body>
+<h1>Allow access to your Oura data?</h1>
+<p>Client: <strong>${escapeHtml(d.clientName)}</strong> (name chosen by the client, not verified)</p>
+<p>Tokens will be sent to: <strong>${escapeHtml(d.redirectHost)}</strong></p>
+${loopback}
+<p>Access: read-only (${escapeHtml(d.scope.join(" ") || MCP_SCOPE_READ)})</p>
+<p>Only allow this if you just added this server as a connector yourself.</p>
+<form method="post" action="/authorize">
+<input type="hidden" name="handle" value="${escapeHtml(handle)}">
+<button type="submit" name="action" value="approve">Allow</button>
+<button type="submit" name="action" value="deny">Deny</button>
+</form>
+</body></html>`;
+  const headers = new Headers({ ...SECURITY_HEADERS, "content-type": "text/html; charset=utf-8" });
+  providerHeaders.forEach((value, name) => {
+    if (name.toLowerCase() === "set-cookie") headers.append(name, value);
+  });
+  return new Response(body, { status: 200, headers });
 }
 
 export async function handleDefault(request: Request, env: Env): Promise<Response> {
@@ -52,6 +94,8 @@ export async function handleDefault(request: Request, env: Env): Promise<Respons
         return text(200, "oura-remote-mcp: private MCP endpoint at /mcp");
       case "GET /authorize":
         return await startMcpAuthorize(request, env);
+      case "POST /authorize":
+        return await answerConsent(request, env);
       case "GET /callback":
         return await githubCallback(request, env);
       case "GET /oura/connect":
@@ -87,9 +131,34 @@ async function startMcpAuthorize(request: Request, env: Env): Promise<Response> 
   // No redirectUri on the error: the handler renders it locally and never redirects.
   if (!client) throw new AuthorizationError("unauthorized_client", { description: "unknown client" });
 
+  // Never redirect to GitHub straight away: GitHub skips its own prompt for an app the owner has
+  // already authorized, so without this page a link to /authorize for an attacker-registered client
+  // would hand the owner's grant over without a click (confused deputy).
+  const description = await env.OAUTH_PROVIDER.describeConsent(authRequest);
+  const { handle, headers } = await env.OAUTH_PROVIDER.beginConsent(authRequest);
+  return consentPage(description, handle, headers);
+}
+
+async function answerConsent(request: Request, env: Env): Promise<Response> {
+  // Defense in depth on top of the SameSite binding cookie: a browser form from another origin is refused.
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== new URL(env.PUBLIC_BASE_URL).origin) return text(403, "forbidden");
+
+  const form = await request.formData();
+  const handle = form.get("handle");
+  const action = form.get("action");
+  if (typeof handle !== "string" || (action !== "approve" && action !== "deny")) return text(400, "bad request");
+
+  if (action === "deny") {
+    // Throws AuthorizationError (rendered locally) unless the handle is bound to this browser and unused.
+    const denied = await env.OAUTH_PROVIDER.denyConsent(request, handle);
+    return redirect(denied.redirectTo, denied.headers);
+  }
+
+  const approved = await env.OAUTH_PROVIDER.approveConsent(request, handle, { scope: [MCP_SCOPE_READ] });
   const state = randomToken();
-  await vault(env).putFlow(state, { kind: "mcp_authorize", authRequest });
-  return redirect(githubAuthorizeUrl(env, state));
+  await vault(env).putFlow(state, { kind: "mcp_authorize", authRequest: approved.request });
+  return redirect(githubAuthorizeUrl(env, state), approved.headers);
 }
 
 async function githubCallback(request: Request, env: Env): Promise<Response> {
