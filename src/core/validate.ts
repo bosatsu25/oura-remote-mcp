@@ -65,12 +65,3 @@ export function validateDateRange(
   if (days > maxDays) throw new ValidationError(`range exceeds ${maxDays} days`);
   return { start: formatIsoDate(start), end: formatIsoDate(end), days };
 }
-
-/** Oura's next_token is opaque; only accept a conservative character set. */
-export function validateNextToken(value: unknown): string | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  if (typeof value !== "string" || value.length > 512 || !/^[A-Za-z0-9._~+/=-]+$/.test(value)) {
-    throw new ValidationError("invalid pagination token");
-  }
-  return value;
-}

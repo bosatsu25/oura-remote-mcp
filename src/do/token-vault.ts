@@ -10,6 +10,7 @@ import type { AuthRequest } from "@cloudflare/workers-oauth-provider";
 import { DurableObject } from "cloudflare:workers";
 import { FLOW_TTL_MS } from "../config";
 import { importAesKey } from "../core/crypto";
+import { isFlowExpired } from "../core/flow";
 import type { AsyncLock } from "../core/lock";
 import { TokenVaultCore, VaultError, type KeyValueStore, type OuraTokenSet, type VaultErrorCode } from "../core/token-vault-core";
 import type { Env } from "../env";
@@ -98,7 +99,7 @@ export class OuraTokenVault extends DurableObject<Env> {
     if (!flow) return undefined;
     await this.ctx.storage.delete(key);
     if (kind !== "any" && flow.kind !== kind) return undefined;
-    if (Date.now() - flow.createdAt > FLOW_TTL_MS) return undefined;
+    if (isFlowExpired(flow.createdAt, Date.now())) return undefined;
     return flow;
   }
 
@@ -107,7 +108,7 @@ export class OuraTokenVault extends DurableObject<Env> {
     const entries = await this.ctx.storage.list<PendingFlow>({ prefix: "flow:" });
     const now = Date.now();
     const expired: string[] = [];
-    for (const [k, v] of entries) if (now - v.createdAt > FLOW_TTL_MS) expired.push(k);
+    for (const [k, v] of entries) if (isFlowExpired(v.createdAt, now)) expired.push(k);
     if (expired.length) await this.ctx.storage.delete(expired);
   }
 }

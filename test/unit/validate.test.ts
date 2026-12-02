@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { addDays, formatIsoDate, parseIsoDate, validateDateRange, validateNextToken, ValidationError } from "../../src/core/validate";
+import { addDays, formatIsoDate, parseIsoDate, validateDateRange, ValidationError } from "../../src/core/validate";
 
 const NOW = new Date("2026-11-04T12:00:00Z");
 
@@ -34,13 +34,5 @@ describe("validate", () => {
   it("formats and adds days in UTC", () => {
     const d = parseIsoDate("2026-12-31", "f");
     assert.equal(formatIsoDate(addDays(d, 1)), "2027-01-01");
-  });
-
-  it("validates next_token conservatively", () => {
-    assert.equal(validateNextToken(undefined), undefined);
-    assert.equal(validateNextToken(""), undefined);
-    assert.equal(validateNextToken("abc.DEF-123_="), "abc.DEF-123_=");
-    assert.throws(() => validateNextToken("a b"), ValidationError);
-    assert.throws(() => validateNextToken("x".repeat(513)), ValidationError);
   });
 });

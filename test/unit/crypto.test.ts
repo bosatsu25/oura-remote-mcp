@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createPkcePair, importAesKey, open, randomToken, seal, timingSafeEqual, toBase64Url, fromBase64Url } from "../../src/core/crypto";
+import { createPkcePair, importAesKey, open, randomToken, seal, toBase64Url, fromBase64Url } from "../../src/core/crypto";
 
 const KEY = Buffer.alloc(32, 7).toString("base64");
 
@@ -48,11 +48,5 @@ describe("crypto", () => {
   it("base64url round-trips arbitrary bytes", () => {
     const bytes = new Uint8Array([0, 1, 2, 250, 251, 252, 253, 254, 255]);
     assert.deepEqual(Array.from(fromBase64Url(toBase64Url(bytes))), Array.from(bytes));
-  });
-
-  it("timingSafeEqual compares correctly", () => {
-    assert.equal(timingSafeEqual("abc", "abc"), true);
-    assert.equal(timingSafeEqual("abc", "abd"), false);
-    assert.equal(timingSafeEqual("abc", "abcd"), false);
   });
 });
