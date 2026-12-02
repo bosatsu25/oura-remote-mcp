@@ -89,7 +89,12 @@ Then open `<base>/oura/connect` → GitHub login → Oura consent → "Oura acco
 
 ### 7. Connect Claude
 claude.ai → Settings → Connectors → *Add custom connector* → URL `<base>/mcp`. Leave client id/secret
-empty (Claude registers itself). Approve the GitHub login. On mobile the connector appears automatically.
+empty (Claude registers itself). A consent page names the client and where its tokens go: click **Allow**
+(only right after adding the connector yourself), then approve the GitHub login. On mobile the connector
+appears automatically.
+
+Only Claude's OAuth callback and loopback addresses (Claude Code, MCP Inspector) can register as clients;
+see SECURITY.md T2/T2b.
 
 ## Operations
 - Kill switch, rotation, incident steps: [docs/runbook.md](docs/runbook.md)
@@ -100,19 +105,25 @@ empty (Claude registers itself). Approve the GitHub login. On mobile the connect
   Test with Claude Code (`claude mcp add --transport http oura http://localhost:8787/mcp`) or `npx mcp-remote`.
 
 ## Tests
-CI runs every suite on Linux (Node 22) and on Windows (Node 24).
-- `npm run test:unit` — dependency-free core (crypto, vault concurrency, validation, redaction, shaping). Runs on plain Node.
-- `npm run test:workers` — on the Workers runtime, with the real OAuth provider, Durable Object, KV and MCP handler;
-  only GitHub and Oura are faked (any other outbound request fails the test):
+CI runs every suite on Linux (Node 22) and on Windows (Node 24); on Linux it also enforces coverage
+thresholds. Test design follows the JSTQB Foundation Level techniques; see [docs/qa/](docs/qa/test-plan.md)
+for the test plan, the test conditions with traceability, and the completion report.
+- `npm run test:unit` — 114 dependency-free tests on plain Node: crypto, vault, validation, redaction, shaping,
+  plus technique-named files (`*.bva`, `*.dt`, `*.st`, `*.ep`) for boundary values, decision tables, state
+  transitions and equivalence partitions.
+- `npm run test:workers` — 43 tests on the Workers runtime, with the real OAuth provider, Durable Object, KV and
+  MCP handler; only GitHub and Oura are faked (any other outbound request fails the test):
   - `security.test.ts` — perimeter: 401, metadata, kill switch, open redirect, single-use flow state.
-  - `e2e.test.ts` — the whole product: DCR → GitHub login → PKCE token → MCP tools; Oura link with PKCE verified;
-    all five tools return shaped data; access-token refresh; disconnect; allow-list and replay refusals.
-  - `mcp-client.test.ts` — the official MCP client SDK discovers, registers, authorizes and calls tools on its own,
-    the way a remote MCP client such as Claude does.
-  - `hardening.test.ts` — the remaining SECURITY.md controls: per-IP rate limit, Host pinning and foreign-Origin
-    refusal, tools re-checking the grant identity, flow-state expiry and GC, no plaintext token in DO storage,
-    and no secret in any log line across a full run. Each was checked by breaking the control and watching the
-    test fail.
+  - `e2e.test.ts` — the whole product: DCR → consent → GitHub login → PKCE token → MCP tools; Oura link with PKCE
+    verified; all five tools; access-token refresh; disconnect; allow-list and replay refusals.
+  - `mcp-client.test.ts` — the official MCP client SDK discovers, registers, authorizes and calls tools on its own.
+  - `hardening.test.ts` — rate limit, Host pinning and foreign-Origin refusal, grant identity re-check, flow-state
+    expiry and GC, no plaintext token in DO storage, no secret in any log line.
+  - `consent.test.ts` — DEF-001: consent page, redirect URI allow-list, CSRF binding, single use, deny, escaping.
+  - `attacks.test.ts` — fault attacks: path and method variants, state length, token in query, wrong resource,
+    cross-client refresh, header injection, hardening headers everywhere.
+- `npm run test:coverage` — both suites with coverage; fails below the exit-criterion thresholds
+  (unit: lines/branches ≥ 95%; integration layer: statements ≥ 95%, branches ≥ 85%).
 
 ## License
 Private. All rights reserved.
