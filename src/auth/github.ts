@@ -65,8 +65,11 @@ export async function verifyGitHubIdentity(env: Env, code: string, fetchFn: type
 
 /** Both the immutable id and the current login must match. */
 export function assertAllowed(env: Pick<Env, "ALLOWED_GITHUB_USER_ID" | "ALLOWED_GITHUB_LOGIN">, who: GitHubIdentity): void {
-  const allowedId = Number(env.ALLOWED_GITHUB_USER_ID);
-  if (!Number.isInteger(allowedId) || allowedId <= 0) {
+  // Decimal digits only: Number() alone would also accept "1e3", "0x10", " 123" or "12.0",
+  // turning a typo into a different allowed account instead of failing closed.
+  const raw = env.ALLOWED_GITHUB_USER_ID;
+  const allowedId = /^[1-9][0-9]{0,15}$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(allowedId)) {
     throw new IdentityError("ALLOWED_GITHUB_USER_ID is not configured");
   }
   if (who.id !== allowedId || who.login.toLowerCase() !== env.ALLOWED_GITHUB_LOGIN.toLowerCase()) {
