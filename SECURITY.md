@@ -85,7 +85,9 @@ under a minute (see `docs/runbook.md`).
 ### T8. Dependency / supply-chain compromise
 - Minimal dependency set; `npm ci --ignore-scripts` in CI; lockfile committed.
 - Dependabot weekly for npm and GitHub Actions; CodeQL; gitleaks; `npm audit --audit-level=high`.
-- **Action:** pin third-party actions to commit SHAs once the repo exists (Dependabot will then bump the SHAs).
+- Every GitHub Action is pinned to a full commit SHA with its version as a comment, so a moved or compromised
+  tag cannot change what CI or deploy runs; Dependabot's `actions` group bumps the SHA and the comment together.
+  — `.github/workflows/*.yml`
 - Enable on GitHub: secret scanning + push protection, branch protection on `main` (require CI), signed commits.
 
 ### T9. Account takeover (GitHub / Cloudflare / Oura)
