@@ -12,7 +12,7 @@ updates:
         update-types: ["version-update:semver-major"]
     groups:
       cloudflare:
-        patterns: ["@cloudflare/*", "wrangler", "agents", "vitest"]
+        patterns: ["@cloudflare/*", "wrangler", "agents", "vitest", "@vitest/*"]
       mcp:
         patterns: ["@modelcontextprotocol/*"]
       # Remaining dev tooling (typescript, tsx, @types/node 22.x, ...): one PR per week.
