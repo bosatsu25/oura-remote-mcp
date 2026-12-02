@@ -23,5 +23,14 @@ export default defineConfig({
   ],
   test: {
     include: ["test/workers/**/*.test.ts"],
+    // Used by `npm run test:workers:coverage` (exit criterion, docs/qa/test-plan.md §6).
+    // The Workers suite is measured on the integration layer it exists for; src/core and
+    // src/auth/github.ts are measured by the unit suite (`npm run test:unit:coverage`).
+    coverage: {
+      provider: "istanbul",
+      include: ["src/index.ts", "src/auth/handlers.ts", "src/do/**", "src/mcp/server.ts"],
+      reporter: ["text", "json-summary"],
+      thresholds: { statements: 95, branches: 85, functions: 100, lines: 95 },
+    },
   },
 });
