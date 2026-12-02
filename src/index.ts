@@ -16,6 +16,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { handleDefault } from "./auth/handlers";
 import { MCP_SCOPE_READ } from "./config";
 import { sha256Hex } from "./core/crypto";
+import { registrationRedirectsAllowed } from "./core/redirect";
 import { stripTrailingSlashes } from "./core/url";
 import { log } from "./core/redact";
 import type { Env } from "./env";
@@ -75,15 +76,42 @@ export default {
       }
     }
 
-    provider ??= buildProvider(env);
-    const res = await provider.fetch(request, env, ctx);
+    if (request.method === "POST" && url.pathname === "/oauth/register") {
+      const refused = await refuseForeignRedirects(request);
+      if (refused) return harden(refused);
+    }
 
-    // Harden every response, including provider-generated ones.
-    const headers = new Headers(res.headers);
-    headers.set("x-content-type-options", "nosniff");
-    headers.set("referrer-policy", "no-referrer");
-    headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
-    if (!headers.has("cache-control")) headers.set("cache-control", "no-store");
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    provider ??= buildProvider(env);
+    return harden(await provider.fetch(request, env, ctx));
   },
 } satisfies ExportedHandler<Env>;
+
+/** Hardening headers on every response that reaches the provider, including provider-generated ones. */
+function harden(res: Response): Response {
+  const headers = new Headers(res.headers);
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "no-referrer");
+  headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  if (!headers.has("cache-control")) headers.set("cache-control", "no-store");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/**
+ * DCR is open (Claude registers itself), so refuse any registration whose redirect URIs are not
+ * Claude's callback or loopback: otherwise anyone could register a client that receives codes on
+ * their own server. A body that is not JSON is left to the provider, which rejects it.
+ */
+async function refuseForeignRedirects(request: Request): Promise<Response | undefined> {
+  let body: unknown;
+  try {
+    body = await request.clone().json();
+  } catch {
+    return undefined;
+  }
+  if (registrationRedirectsAllowed(body)) return undefined;
+  log.warn({ event: "registration_rejected", reason: "redirect_uri not allowed" });
+  return Response.json(
+    { error: "invalid_redirect_uri", error_description: "redirect_uris must be Claude's OAuth callback or a loopback address" },
+    { status: 400 },
+  );
+}

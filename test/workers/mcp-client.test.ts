@@ -11,7 +11,7 @@
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@modelcontextprotocol/client";
 import type { FetchLike, OAuthClientProvider } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
-import { BASE, call, CLAUDE_CALLBACK, isoDay, linkOura, location, up, useFakeUpstreams } from "./helpers";
+import { approveConsent, BASE, call, CLAUDE_CALLBACK, isoDay, linkOura, location, up, useFakeUpstreams } from "./helpers";
 
 useFakeUpstreams();
 
@@ -85,7 +85,7 @@ describe("official MCP client SDK", () => {
     expect(authUrl.searchParams.get("scope")).toContain("oura:read");
 
     // 2. The user signs in with GitHub in the browser; the server redirects back to Claude.
-    const toGitHub = location(await call(`${authUrl.pathname}${authUrl.search}`));
+    const toGitHub = location(await approveConsent(await call(`${authUrl.pathname}${authUrl.search}`)));
     expect(toGitHub.hostname).toBe("github.com");
     const back = await call(`/callback?code=gh-sdk&state=${toGitHub.searchParams.get("state")}`);
     expect(back.status, await back.clone().text()).toBe(302);

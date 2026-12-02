@@ -247,15 +247,49 @@ export async function authorizeViaGitHub(clientId: string, verifier: string, cli
     code_challenge_method: "S256",
     resource: `${BASE}/mcp`,
   });
-  const start = await call(`/authorize?${q}`);
-  expect(start.status, await start.clone().text()).toBe(302);
-  const gh = location(start);
+  const page = await call(`/authorize?${q}`);
+  const gh = location(await approveConsent(page));
   expect(gh.origin + gh.pathname).toBe("https://github.com/login/oauth/authorize");
   expect(gh.searchParams.get("client_id")).toBe("gh-id");
   expect(gh.searchParams.get("redirect_uri")).toBe(`${BASE}/callback`);
   const state = gh.searchParams.get("state")!;
   expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
   return call(`/callback?code=gh-code-1&state=${state}`);
+}
+
+/** What a browser keeps from the consent page: the form's handle and the cookie that binds it. */
+export interface ConsentForm {
+  handle: string;
+  cookie: string;
+}
+
+/** Read the consent page the owner sees after /authorize (never a redirect). */
+export async function readConsentPage(res: Response): Promise<ConsentForm & { html: string }> {
+  const html = await res.text();
+  expect(res.status, html).toBe(200);
+  expect(res.headers.get("location")).toBeNull();
+  const handle = /name="handle" value="([^"]+)"/.exec(html)?.[1];
+  expect(handle, "consent page has no handle").toBeTruthy();
+  const setCookie = res.headers.get("set-cookie") ?? "";
+  const cookie = setCookie.split(";")[0]!;
+  expect(cookie).toMatch(/^__Host-oauth-consent-[0-9a-f]{16}=/);
+  return { html, handle: handle!, cookie };
+}
+
+/** Submit the consent form as the owner's browser would (with its binding cookie unless overridden). */
+export function submitConsent(form: ConsentForm, action: "approve" | "deny", headers: Record<string, string> = {}): Promise<Response> {
+  return call("/authorize", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie: form.cookie, ...headers },
+    body: new URLSearchParams({ handle: form.handle, action }),
+  });
+}
+
+/** The owner clicks Allow on the consent page; returns the redirect to GitHub. */
+export async function approveConsent(page: Response): Promise<Response> {
+  const res = await submitConsent(await readConsentPage(page), "approve");
+  expect(res.status, await res.clone().text()).toBe(302);
+  return res;
 }
 
 export async function obtainGrant(): Promise<Grant> {

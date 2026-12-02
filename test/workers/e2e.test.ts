@@ -14,6 +14,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   ALLOWED,
+  approveConsent,
   authorizeViaGitHub,
   b64url,
   BASE,
@@ -204,7 +205,7 @@ describe("end to end: refusals", () => {
       code_challenge_method: "S256",
       resource: `${BASE}/mcp`,
     });
-    const gh = location(await call(`/authorize?${q}`));
+    const gh = location(await approveConsent(await call(`/authorize?${q}`)));
     const res = await call(`/oura/callback?code=oura-code&state=${gh.searchParams.get("state")}`);
     expect(res.status).toBe(400);
     expect(up.apiCalls).toHaveLength(0);
