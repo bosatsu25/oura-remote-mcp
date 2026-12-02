@@ -29,16 +29,30 @@ under a minute (see `docs/runbook.md`).
 ### T2. Someone else tries to authorize their own Claude against this server
 - `/authorize` redirects to GitHub; completion requires the GitHub **numeric id** *and* login to match
   `ALLOWED_GITHUB_USER_ID` / `ALLOWED_GITHUB_LOGIN`. Numeric id defeats login recycling. — `src/auth/github.ts`, test `GitHub allow-list`
-- Allow-list fails closed when unconfigured. — test `fails closed`
-- DCR (`/oauth/register`) stays open because Claude registers itself, but a registered client gains
-  nothing without a grant, and registration is rate-limited.
+- Allow-list fails closed when unconfigured or mis-typed: the id must be decimal digits only (DEF-002). — tests `fails closed`, `TC-EP-01`, `TC-DT-01`
+- DCR (`/oauth/register`) stays open because Claude registers itself, but only for redirect URIs that are
+  Claude's callback (claude.ai / claude.com) or http loopback; any other redirect URI is refused with
+  `invalid_redirect_uri`. Registration is rate-limited. — `src/core/redirect.ts`, `src/index.ts`, tests `TC-RED-01/02`, `TC-SEC-02`
+
+### T2b. Confused deputy: the owner's grant goes to someone else's client (DEF-001, fixed)
+- GitHub skips its prompt for an app the owner already authorized, so the GitHub login alone is not
+  consent. `/authorize` therefore renders a consent page (client name, redirect host, loopback warning,
+  scope) and never redirects to GitHub before the owner clicks Allow. — `src/auth/handlers.ts`, test `TC-SEC-03`
+- The consent handle is single use and bound to the browser by a `__Host-` SameSite=Lax cookie
+  (workers-oauth-provider `beginConsent`/`approveConsent`); a form posted from another site, another
+  browser or a foreign Origin is refused. Deny returns `access_denied` to the client. Client-supplied
+  strings are HTML-escaped. — tests `TC-SEC-04` … `TC-SEC-08`
+- Combined with the redirect URI allow-list above, an attacker-registered client cannot receive a code.
+  — test `TC-SEC-01`
 
 ### T3. Open redirect / CSRF / state replay in the OAuth legs
 - Every flow is keyed by a 256-bit random `state` stored **server-side** in the Durable Object with a
   10-minute TTL and **single use**; nothing sensitive travels in URLs or cookies. Expired states are
   garbage-collected by the DO alarm. — `src/do/token-vault.ts putFlow/takeFlow/alarm`, tests `flow state is single-use`, `rejects a state older than FLOW_TTL_MS`, `garbage-collects expired states`
 - Flow *kind* is bound to the state so a `/callback` for one flow cannot complete another. — `takeFlow(kind)`
-- PKCE S256 on the Oura leg; PKCE enforced on the MCP leg by the provider. — `src/auth/handlers.ts`
+- PKCE S256 on the Oura leg; PKCE enforced on the MCP leg by the provider (S256 only; public clients
+  must use it). — `src/auth/handlers.ts`
+- `state` must be exactly 43 base64url characters before any lookup. — test `TC-SEC-13`
 - `AuthorizationError` is rendered locally (400), never redirected. — test `no open redirect`
 
 ### T4. Single-use Oura refresh token gets spent twice (lockout)
@@ -53,7 +67,8 @@ under a minute (see `docs/runbook.md`).
 
 ### T6. SSRF / request smuggling to a different upstream
 - Oura and GitHub URLs are compile-time constants; only the resource name and allow-listed query
-  parameters are variable. `next_token` and dates are validated against strict patterns. — `src/config.ts`, `src/core/validate.ts`, test `only ever calls the fixed Oura base URL`
+  parameters are variable. Dates are validated against a strict pattern and real calendar dates; tools
+  accept no pagination token (pagination is followed server-side up to `MAX_PAGES`). — `src/config.ts`, `src/core/validate.ts`, test `only ever calls the fixed Oura base URL`
 - `allowedHostnames` on the MCP handler pins the Host header (DNS rebinding); a missing Host is refused,
   and a browser Origin from another site gets 403 `Invalid Origin` even with a valid token. Note that
   workers-oauth-provider reflects the request Origin in CORS headers on API responses; the MCP handler's
@@ -87,9 +102,13 @@ under a minute (see `docs/runbook.md`).
    payloads, and ranges are capped (31 days; 3 days for heart rate).
 2. **MCP access token = read access.** Token lifetime is the provider default (short) with refresh;
    compromise window is bounded by `revokeGrant` / kill switch.
-3. **No consent screen.** Because exactly one GitHub account can complete authorization, the GitHub
-   login *is* the consent step. If this ever becomes multi-user, add an explicit consent page with CSRF
-   protection before `completeAuthorization`.
+3. **A client named "Claude" that is not yours.** Someone can add this server as a connector in *their own*
+   Claude account and send you the resulting authorization link. Its redirect URI is Claude's real callback,
+   so the allow-list lets it through, and the consent page will show "Claude". Whether Claude's callback
+   would then attach your grant to their account is outside this server's control. Mitigation: the consent
+   page tells you to allow only right after you added the connector yourself; if you did not just do that,
+   click Deny. (The earlier assumption that "the GitHub login is the consent step" was wrong; see DEF-001
+   in `docs/qa/test-report.md`.)
 4. **Oura revocation is best-effort.** If `/oauth/revoke` fails, the local copy is still deleted; revoke
    the app from the Oura account page as well (runbook).
 
