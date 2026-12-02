@@ -37,7 +37,7 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OuraTokenVault"] }],
 
-  // Per-IP rate limit for the public endpoints (register/token/mcp/authorize).
+  // Per-IP rate limit, shared by /mcp, /oauth/*, /authorize, /callback and /oura/* (src/index.ts).
   "ratelimits": [
     {
       "name": "RATE_LIMITER",
