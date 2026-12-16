@@ -28,14 +28,14 @@
     "zod": "^4.2.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.10.0",
+    "@cloudflare/vitest-plugin": "^1.11.3",
     "@cloudflare/workers-types": "^5.20261103.1",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@vitest/coverage-istanbul": "^5.1.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.169.0"
+    "wrangler": "^4.173.1"
   },
   "overrides": {
     "ws": "^8.23.1"
